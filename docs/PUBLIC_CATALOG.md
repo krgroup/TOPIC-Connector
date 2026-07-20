@@ -107,7 +107,7 @@ credentialUrl: https://eiteldata.uc3m.es/.well-known/vp-UC3Mcompliance.json
 Each published asset with a `PolicyDefinition` receives a public policy page:
 
 ```text
-https://gis.eiteldata.eu/catalog/policies/{connectorId}/{policyId}
+https://gis.eiteldata.eu/catalog/api/policies/{connectorId}/{policyId}/view
 ```
 
 Machine-readable current and immutable endpoints are available at:

@@ -183,8 +183,8 @@ def _sanitize_asset(raw: dict[str, Any], connector: dict[str, Any], access_form:
     if connector_id and policy_id:
         connector_path = urllib.parse.quote(connector_id, safe="")
         policy_path = urllib.parse.quote(policy_id, safe="")
-        safe["policyUrl"] = f"{PUBLIC_BASE_URL}/policies/{connector_path}/{policy_path}"
         safe["policyApiUrl"] = f"{PUBLIC_BASE_URL}/api/policies/{connector_path}/{policy_path}"
+        safe["policyUrl"] = f"{safe['policyApiUrl']}/view"
         version = str(safe.get("policySha256") or "").strip().lower()
         if version:
             safe["policyVersionUrl"] = f"{PUBLIC_BASE_URL}/api/policies/{connector_path}/{policy_path}/versions/{version}"
@@ -463,6 +463,16 @@ def api_policy(connector_id: str, policy_id: str) -> JSONResponse:
 @app.get("/catalog/api/policies/{connector_id}/{policy_id}")
 def api_policy_prefixed(connector_id: str, policy_id: str) -> JSONResponse:
     return _policy_response(connector_id, policy_id)
+
+
+@app.get("/api/policies/{connector_id}/{policy_id}/view", response_class=HTMLResponse)
+def api_policy_page(connector_id: str, policy_id: str) -> HTMLResponse:
+    return _policy_page_response(connector_id, policy_id)
+
+
+@app.get("/catalog/api/policies/{connector_id}/{policy_id}/view", response_class=HTMLResponse)
+def api_policy_page_prefixed(connector_id: str, policy_id: str) -> HTMLResponse:
+    return _policy_page_response(connector_id, policy_id)
 
 
 @app.get("/catalog/policies/{connector_id}/{policy_id}", response_class=HTMLResponse)

@@ -452,7 +452,7 @@ EITEL publica una representación saneada y versionada de cada policy asociada a
 La página legible por personas sigue este patrón:
 
 ```text
-https://gis.eiteldata.eu/catalog/policies/{connectorId}/{policyId}
+https://gis.eiteldata.eu/catalog/api/policies/{connectorId}/{policyId}/view
 ```
 
 La API consultable por el equipo Gaia-X es:
