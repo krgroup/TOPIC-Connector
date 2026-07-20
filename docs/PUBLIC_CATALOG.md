@@ -101,3 +101,22 @@ Each connector entry can also define a public Gaia-X credential link:
 ```yaml
 credentialUrl: https://eiteldata.uc3m.es/.well-known/vp-UC3Mcompliance.json
 ```
+
+## Public policy registry
+
+Each published asset with a `PolicyDefinition` receives a public policy page:
+
+```text
+https://gis.eiteldata.eu/catalog/policies/{connectorId}/{policyId}
+```
+
+Machine-readable current and immutable endpoints are available at:
+
+```text
+GET /catalog/api/policies/{connectorId}/{policyId}
+GET /catalog/api/policies/{connectorId}/{policyId}/versions/{sha256}
+```
+
+The connector-side endpoint remains protected and is called server-side by the public catalog using the configured connector token. Responses expose only the canonical ODRL policy, its related asset and contract identifiers, timestamps, and checksum. EDC private properties, data addresses, credentials, and management keys are never returned.
+
+The response includes `gaiaXPolicy`, which is the deterministic JSON string intended to be copied into the `gx:policy` array of a Gaia-X `ServiceOffering`. Use the versioned endpoint when reconstructing or auditing an issued credential; the unversioned endpoint always points to the latest policy snapshot.

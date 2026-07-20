@@ -157,6 +157,7 @@ function openAssetModal(index) {
       `).join('')}
     </dl>
     ${tags ? `<div class="detail-keywords"><strong>Palabras clave</strong><div class="tags">${tags}</div></div>` : ''}
+    ${asset.policyUrl ? `<div class="actions"><a href="${escapeHtml(asset.policyUrl)}" target="_blank" rel="noopener">Consultar pol\u00edtica ODRL</a></div>` : ''}
   `;
   openSharedModal({ eyebrow: 'Detalle del activo', title, body, mode: 'details' });
 }
@@ -409,6 +410,7 @@ function renderAssetCard(asset, idx, state) {
         </dl>
         <div class="actions">
           <button type="button" class="details-button" data-asset-index="${idx}">Ver detalles</button>
+          ${asset.policyUrl ? `<a href="${escapeHtml(asset.policyUrl)}" target="_blank" rel="noopener">Ver pol\u00edtica</a>` : ''}
           ${asset.accessFormUrl ? `<a class="primary" href="${escapeHtml(asset.accessFormUrl)}" target="_blank" rel="noopener">Solicitar acceso</a>` : ''}
         </div>
       </div>

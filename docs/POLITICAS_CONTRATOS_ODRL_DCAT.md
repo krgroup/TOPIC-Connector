@@ -392,14 +392,12 @@ Aquí está la parte importante: la `ContractDefinition` no mete toda la policy 
   "accessPolicyId": "policy-padron-analitico-no-comercial",
   "contractPolicyId": "policy-padron-analitico-no-comercial",
   "assetsSelector": [
-    [
-      {
-        "@type": "Criterion",
-        "operandLeft": "https://w3id.org/edc/v0.0.1/ns/id",
-        "operator": "=",
-        "operandRight": "asset-padron-municipal-2026"
-      }
-    ]
+    {
+      "@type": "Criterion",
+      "operandLeft": "https://w3id.org/edc/v0.0.1/ns/id",
+      "operator": "=",
+      "operandRight": "asset-padron-municipal-2026"
+    }
   ]
 }
 ```
@@ -446,6 +444,40 @@ Cuando el asset se publica en catálogo, se puede representar como `dcat:Dataset
 ```
 
 Si el catálogo o la UI lo necesitan, también puede exponerse la policy completa en vez de sólo la referencia, siempre que el flujo de consumo lo soporte.
+
+## Registro público de policies para Gaia-X
+
+EITEL publica una representación saneada y versionada de cada policy asociada a un asset. La Management API de EDC sigue siendo privada: el catálogo público consulta el `policyBody` almacenado por el control-plane, elimina propiedades privadas y expone solamente el ODRL y metadatos de trazabilidad.
+
+La página legible por personas sigue este patrón:
+
+```text
+https://gis.eiteldata.eu/catalog/policies/{connectorId}/{policyId}
+```
+
+La API consultable por el equipo Gaia-X es:
+
+```text
+GET https://gis.eiteldata.eu/catalog/api/policies/{connectorId}/{policyId}
+```
+
+La respuesta contiene `odrl`, la serialización canónica `gaiaXPolicy`, el asset y contrato relacionados, y un SHA-256. Para referenciar exactamente la policy utilizada al emitir una credencial debe conservarse la URL inmutable:
+
+```text
+GET https://gis.eiteldata.eu/catalog/api/policies/{connectorId}/{policyId}/versions/{sha256}
+```
+
+El valor de `gx:policy` de una `gx:ServiceOffering` se obtiene de `gaiaXPolicy`:
+
+```json
+{
+  "gx:policy": [
+    "{\"@context\":\"http://www.w3.org/ns/odrl.jsonld\",...}"
+  ]
+}
+```
+
+La versión sin hash representa la policy vigente y puede cambiar. La URL con SHA-256 identifica un snapshot inmutable y es la adecuada para auditoría y para reconstruir el contenido empleado por el equipo Gaia-X.
 
 ## Qué significa "hacer políticas dentro de contratos"
 

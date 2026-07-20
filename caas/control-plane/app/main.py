@@ -403,6 +403,12 @@ def startup_event():
     _load_download_sink_records()
     _load_local_secret_records()
     _load_asset_bundle_records()
+    _load_policy_snapshot_records()
+    snapshots_changed = False
+    for row in asset_bundle_records:
+        snapshots_changed = _snapshot_policy_from_bundle(row) or snapshots_changed
+    if snapshots_changed:
+        _save_policy_snapshot_records()
     _load_access_request_records()
     _load_transfer_event_records()
 
@@ -426,6 +432,7 @@ MAX_LOCAL_DOWNLOAD_RECORDS = 200
 local_secret_records: dict[str, str] = {}
 asset_bundle_records: list[dict] = []
 MAX_ASSET_BUNDLE_RECORDS = 300
+policy_snapshot_records: list[dict] = []
 access_request_records: list[dict] = []
 MAX_ACCESS_REQUEST_RECORDS = 800
 transfer_event_records: list[dict] = []
@@ -508,6 +515,38 @@ def _save_asset_bundle_records() -> None:
     path = _asset_bundle_index_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = [row for row in asset_bundle_records[-MAX_ASSET_BUNDLE_RECORDS:] if isinstance(row, dict)]
+    path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding='utf-8')
+
+
+def _policy_snapshot_index_path() -> Path:
+    return Path(settings.local_assets_dir) / 'policy-snapshots' / 'index.json'
+
+
+def _load_policy_snapshot_records() -> None:
+    path = _policy_snapshot_index_path()
+    try:
+        if not path.exists():
+            policy_snapshot_records.clear()
+            return
+        parsed = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(parsed, list):
+            filtered = [
+                row for row in parsed
+                if isinstance(row, dict)
+                and str(row.get('policyId') or '').strip()
+                and re.fullmatch(r'[a-f0-9]{64}', str(row.get('sha256') or '').strip().lower())
+                and isinstance(row.get('odrl'), dict)
+            ]
+            policy_snapshot_records.clear()
+            policy_snapshot_records.extend(filtered)
+    except Exception:
+        policy_snapshot_records.clear()
+
+
+def _save_policy_snapshot_records() -> None:
+    path = _policy_snapshot_index_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = [row for row in policy_snapshot_records if isinstance(row, dict)]
     path.write_text(json.dumps(payload, ensure_ascii=True, indent=2), encoding='utf-8')
 
 
@@ -1106,6 +1145,88 @@ def list_asset_bundles():
     }
 
 
+def _canonical_policy_json(policy: dict) -> str:
+    """Return a deterministic JSON representation suitable for hashing and gx:policy."""
+    return json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def _policy_snapshot_from_bundle(row: dict) -> dict | None:
+    if not isinstance(row, dict):
+        return None
+    policy_body = row.get('policyBody') if isinstance(row.get('policyBody'), dict) else {}
+    policy = policy_body.get('policy') or policy_body.get('edc:policy') or {}
+    if not isinstance(policy, dict) or not policy:
+        return None
+    policy_id = str(
+        row.get('policyId')
+        or policy_body.get('@id')
+        or policy_body.get('id')
+        or policy_body.get('edc:id')
+        or policy.get('@id')
+        or policy.get('id')
+        or ''
+    ).strip()
+    if not policy_id:
+        return None
+    canonical = _canonical_policy_json(policy)
+    digest = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+    asset_body = row.get('assetBody') if isinstance(row.get('assetBody'), dict) else {}
+    return {
+        'policyId': policy_id,
+        'assetId': str(row.get('assetId') or asset_body.get('@id') or asset_body.get('id') or '').strip(),
+        'contractDefId': str(row.get('contractDefId') or '').strip(),
+        'sha256': digest,
+        'version': f'sha256:{digest}',
+        'updatedAt': str(row.get('updatedAt') or datetime.now(UTC).isoformat()).strip(),
+        'odrl': json.loads(canonical),
+        'gaiaXPolicy': canonical,
+    }
+
+
+def _snapshot_policy_from_bundle(row: dict) -> bool:
+    snapshot = _policy_snapshot_from_bundle(row)
+    if not snapshot:
+        return False
+    exists = any(
+        str(item.get('policyId') or '') == snapshot['policyId']
+        and str(item.get('sha256') or '').lower() == snapshot['sha256']
+        for item in policy_snapshot_records
+        if isinstance(item, dict)
+    )
+    if exists:
+        return False
+    policy_snapshot_records.append(snapshot)
+    return True
+
+
+def _find_policy_snapshot(policy_id: str, version: str = '') -> dict | None:
+    target_id = str(policy_id or '').strip()
+    target_version = str(version or '').strip().lower().removeprefix('sha256:')
+    for item in reversed(policy_snapshot_records):
+        if not isinstance(item, dict) or str(item.get('policyId') or '') != target_id:
+            continue
+        if target_version and str(item.get('sha256') or '').lower() != target_version:
+            continue
+        return item
+    return None
+
+
+def _policy_snapshot_response(policy_id: str, version: str = '') -> JSONResponse:
+    if version and not re.fullmatch(r'(?:sha256:)?[a-fA-F0-9]{64}', str(version or '').strip()):
+        raise HTTPException(status_code=400, detail='Versi\u00f3n de policy inv\u00e1lida')
+    snapshot = _find_policy_snapshot(policy_id, version)
+    if not snapshot:
+        raise HTTPException(status_code=404, detail='Policy publicada no encontrada')
+    digest = str(snapshot.get('sha256') or '')
+    return JSONResponse(
+        content=snapshot,
+        headers={
+            'ETag': f'"sha256-{digest}"',
+            'Cache-Control': 'private, max-age=0, must-revalidate',
+        },
+    )
+
+
 def _policy_scalar(value) -> str:
     if value is None:
         return ''
@@ -1204,6 +1325,7 @@ def _public_asset_bundle_metadata(row: dict) -> dict:
     private_props = policy_body.get('privateProperties') if isinstance(policy_body.get('privateProperties'), dict) else {}
     policy_meta = row.get('policyMeta') if isinstance(row.get('policyMeta'), dict) else {}
     contract_body = row.get('contractBody') if isinstance(row.get('contractBody'), dict) else {}
+    policy_snapshot = _policy_snapshot_from_bundle(row) or {}
 
     # Combine visibility from multiple sources: if any is private, result is private
     visibility = _combine_visibility(
@@ -1226,6 +1348,8 @@ def _public_asset_bundle_metadata(row: dict) -> dict:
         'ownerEmail': str(row.get('ownerEmail') or props.get('eitel:ownerEmail') or '').strip(),
         'ownerName': str(row.get('ownerName') or props.get('eitel:ownerName') or '').strip(),
         'policyId': str(row.get('policyId') or policy_body.get('@id') or '').strip(),
+        'policyVersion': str(policy_snapshot.get('version') or '').strip(),
+        'policySha256': str(policy_snapshot.get('sha256') or '').strip(),
         'contractDefId': str(row.get('contractDefId') or contract_body.get('@id') or '').strip(),
         'updatedAt': str(row.get('updatedAt') or '').strip(),
     }
@@ -1246,6 +1370,18 @@ def get_gaiax_credential(connector_id: str = Query('')):
         return data
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f'Error fetching GAIA-X credential: {exc}')
+
+
+@app.get('/v1/local-assets/policies/{policy_id}/versions/{version}')
+def get_published_policy_version(policy_id: str, version: str):
+    """Return one immutable, sanitized ODRL policy snapshot."""
+    return _policy_snapshot_response(policy_id, version)
+
+
+@app.get('/v1/local-assets/policies/{policy_id}')
+def get_published_policy(policy_id: str):
+    """Return the latest sanitized ODRL policy snapshot for a policy id."""
+    return _policy_snapshot_response(policy_id)
 
 
 @app.get('/v1/local-assets/asset-bundles/public')
@@ -1279,11 +1415,15 @@ async def upsert_asset_bundle(request: Request):
         merged = dict(asset_bundle_records[idx])
         merged.update(row)
         asset_bundle_records[idx] = merged
+        stored_row = merged
     else:
         asset_bundle_records.append(row)
+        stored_row = row
         if len(asset_bundle_records) > MAX_ASSET_BUNDLE_RECORDS:
             del asset_bundle_records[: len(asset_bundle_records) - MAX_ASSET_BUNDLE_RECORDS]
     _save_asset_bundle_records()
+    if _snapshot_policy_from_bundle(stored_row):
+        _save_policy_snapshot_records()
     return {'ok': True, 'assetId': asset_id, 'updatedAt': now_iso}
 
 

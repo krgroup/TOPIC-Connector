@@ -1,7 +1,10 @@
+import hashlib
+import html
 import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +33,8 @@ SAFE_ASSET_FIELDS = {
     "publisherEmail",
     "createdBy",
     "policyId",
+    "policyVersion",
+    "policySha256",
     "contractDefId",
     "updatedAt",
 }
@@ -172,6 +177,16 @@ def _sanitize_asset(raw: dict[str, Any], connector: dict[str, Any], access_form:
     safe["credentialSummary"] = connector.get("_credentialSummary", {})
     safe["accessFormUrl"] = connector.get("accessFormUrl") or access_form
     safe["visibility"] = str(safe.get("visibility") or "unknown").lower()
+    connector_id = str(connector.get("id") or "").strip()
+    policy_id = str(safe.get("policyId") or "").strip()
+    if connector_id and policy_id:
+        connector_path = urllib.parse.quote(connector_id, safe="")
+        policy_path = urllib.parse.quote(policy_id, safe="")
+        safe["policyUrl"] = f"/catalog/policies/{connector_path}/{policy_path}"
+        safe["policyApiUrl"] = f"/catalog/api/policies/{connector_path}/{policy_path}"
+        version = str(safe.get("policySha256") or "").strip().lower()
+        if version:
+            safe["policyVersionUrl"] = f"/catalog/api/policies/{connector_path}/{policy_path}/versions/{version}"
     return safe
 
 
@@ -255,6 +270,147 @@ def _find_connector(connector_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _policy_upstream_url(connector: dict[str, Any], policy_id: str, version: str = "") -> str:
+    encoded_policy = urllib.parse.quote(str(policy_id or "").strip(), safe="")
+    encoded_version = urllib.parse.quote(str(version or "").strip().lower().removeprefix("sha256:"), safe="")
+    template = str(connector.get("policyUrlTemplate") or "").strip()
+    if template:
+        return template.format(
+            policyId=encoded_policy,
+            version=encoded_version,
+            versionPath=f"/versions/{encoded_version}" if encoded_version else "",
+        )
+    catalog_url = str(connector.get("catalogUrl") or "").strip()
+    marker = "/asset-bundles/public"
+    marker_index = catalog_url.find(marker)
+    if marker_index < 0:
+        return ""
+    base = catalog_url[:marker_index].rstrip("/")
+    url = f"{base}/policies/{encoded_policy}"
+    return f"{url}/versions/{encoded_version}" if encoded_version else url
+
+
+def _canonical_policy_json(policy: dict[str, Any]) -> str:
+    return json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _load_public_policy(
+    connector_id: str,
+    policy_id: str,
+    version: str = "",
+) -> tuple[dict[str, Any] | None, str | None, int]:
+    connector = _find_connector(connector_id)
+    if not connector:
+        return None, "Connector not configured", 404
+    normalized_version = str(version or "").strip().lower().removeprefix("sha256:")
+    if normalized_version and (
+        len(normalized_version) != 64
+        or any(char not in "0123456789abcdef" for char in normalized_version)
+    ):
+        return None, "Invalid policy version", 400
+    upstream_url = _policy_upstream_url(connector, policy_id, normalized_version)
+    if not upstream_url:
+        return None, "Policy endpoint not configured", 503
+    upstream, error = _fetch_json(upstream_url, connector)
+    if error or upstream is None:
+        return None, error or "Policy unavailable", 502
+    upstream_policy_id = str(upstream.get("policyId") or "").strip()
+    if upstream_policy_id != str(policy_id or "").strip():
+        return None, "Policy identifier mismatch", 502
+    odrl = upstream.get("odrl")
+    if not isinstance(odrl, dict) or not odrl:
+        return None, "Published ODRL policy is missing", 502
+    canonical = _canonical_policy_json(odrl)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    declared_digest = str(upstream.get("sha256") or "").strip().lower().removeprefix("sha256:")
+    if declared_digest and declared_digest != digest:
+        return None, "Published policy checksum mismatch", 502
+    if normalized_version and normalized_version != digest:
+        return None, "Requested policy version mismatch", 502
+    safe = {
+        "schemaVersion": "1.0",
+        "policyId": upstream_policy_id,
+        "assetId": str(upstream.get("assetId") or "").strip(),
+        "contractDefId": str(upstream.get("contractDefId") or "").strip(),
+        "version": f"sha256:{digest}",
+        "sha256": digest,
+        "updatedAt": str(upstream.get("updatedAt") or "").strip(),
+        "odrl": json.loads(canonical),
+        "gaiaXPolicy": canonical,
+    }
+    return safe, None, 200
+
+
+def _policy_response(connector_id: str, policy_id: str, version: str = "") -> JSONResponse:
+    data, error, status = _load_public_policy(connector_id, policy_id, version)
+    if data is None:
+        return JSONResponse({"error": error or "Policy unavailable"}, status_code=status)
+    digest = data["sha256"]
+    immutable = bool(version)
+    return JSONResponse(
+        data,
+        headers={
+            "ETag": f'"sha256-{digest}"',
+            "Cache-Control": (
+                "public, max-age=31536000, immutable"
+                if immutable
+                else "public, max-age=60, must-revalidate"
+            ),
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+
+
+def _policy_page_response(connector_id: str, policy_id: str) -> HTMLResponse:
+    data, error, status = _load_public_policy(connector_id, policy_id)
+    if data is None:
+        return HTMLResponse(
+            f"<h1>Pol\u00edtica no disponible</h1><p>{html.escape(error or 'Error desconocido')}</p>",
+            status_code=status,
+        )
+    connector = _find_connector(connector_id) or {}
+    title = html.escape(data["policyId"])
+    provider = html.escape(str(connector.get("name") or connector_id))
+    asset_id = html.escape(data.get("assetId") or "\u2014")
+    contract_id = html.escape(data.get("contractDefId") or "\u2014")
+    digest = html.escape(data["sha256"])
+    updated_at = html.escape(data.get("updatedAt") or "\u2014")
+    odrl_json = html.escape(json.dumps(data["odrl"], ensure_ascii=False, indent=2))
+    connector_path = urllib.parse.quote(connector_id, safe="")
+    policy_path = urllib.parse.quote(policy_id, safe="")
+    api_url = f"/catalog/api/policies/{connector_path}/{policy_path}"
+    version_url = f"{api_url}/versions/{data['sha256']}"
+    body = f"""<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pol\u00edtica {title} \u00b7 EITEL</title>
+  <style>
+    body{{margin:0;background:#f4f7fb;color:#172033;font:16px/1.5 system-ui,sans-serif}}
+    main{{max-width:980px;margin:40px auto;padding:0 20px}}
+    article{{background:white;border:1px solid #dce4ef;border-radius:18px;padding:28px;box-shadow:0 14px 36px #173b7014}}
+    h1{{margin:0 0 6px;color:#17468b;font-size:clamp(25px,4vw,38px)}}
+    .muted{{color:#667085}} dl{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
+    dl div{{background:#f7f9fc;border-radius:10px;padding:12px}} dt{{font-size:12px;text-transform:uppercase;color:#667085}} dd{{margin:4px 0 0;overflow-wrap:anywhere}}
+    pre{{overflow:auto;background:#111827;color:#e5eefb;border-radius:12px;padding:18px;font-size:13px}}
+    a{{color:#17468b}} .actions{{display:flex;gap:14px;flex-wrap:wrap;margin:18px 0}}
+    @media(max-width:650px){{dl{{grid-template-columns:1fr}} article{{padding:20px}}}}
+  </style>
+</head>
+<body><main><article>
+  <p class="muted">Registro p\u00fablico de pol\u00edticas EITEL \u00b7 {provider}</p>
+  <h1>{title}</h1>
+  <div class="actions"><a href="{api_url}">API actual</a><a href="{version_url}">Versi\u00f3n inmutable</a><a href="/catalog/">Volver al cat\u00e1logo</a></div>
+  <dl>
+    <div><dt>Asset</dt><dd>{asset_id}</dd></div><div><dt>ContractDefinition</dt><dd>{contract_id}</dd></div>
+    <div><dt>Actualizada</dt><dd>{updated_at}</dd></div><div><dt>SHA-256</dt><dd>{digest}</dd></div>
+  </dl>
+  <h2>Pol\u00edtica ODRL</h2><pre>{odrl_json}</pre>
+</article></main></body></html>"""
+    return HTMLResponse(body, headers={"Cache-Control": "public, max-age=60, must-revalidate"})
+
+
 def _credential_response(connector_id: str) -> JSONResponse:
     connector = _find_connector(connector_id)
     if not connector:
@@ -286,6 +442,31 @@ def api_catalog(refresh: bool = Query(False)) -> JSONResponse:
 @app.get("/catalog/api/catalog")
 def api_catalog_prefixed(refresh: bool = Query(False)) -> JSONResponse:
     return JSONResponse(_build_catalog(refresh=refresh))
+
+
+@app.get("/api/policies/{connector_id}/{policy_id}/versions/{version}")
+def api_policy_version(connector_id: str, policy_id: str, version: str) -> JSONResponse:
+    return _policy_response(connector_id, policy_id, version)
+
+
+@app.get("/catalog/api/policies/{connector_id}/{policy_id}/versions/{version}")
+def api_policy_version_prefixed(connector_id: str, policy_id: str, version: str) -> JSONResponse:
+    return _policy_response(connector_id, policy_id, version)
+
+
+@app.get("/api/policies/{connector_id}/{policy_id}")
+def api_policy(connector_id: str, policy_id: str) -> JSONResponse:
+    return _policy_response(connector_id, policy_id)
+
+
+@app.get("/catalog/api/policies/{connector_id}/{policy_id}")
+def api_policy_prefixed(connector_id: str, policy_id: str) -> JSONResponse:
+    return _policy_response(connector_id, policy_id)
+
+
+@app.get("/catalog/policies/{connector_id}/{policy_id}", response_class=HTMLResponse)
+def policy_page(connector_id: str, policy_id: str) -> HTMLResponse:
+    return _policy_page_response(connector_id, policy_id)
 
 
 @app.get("/api/credential/{connector_id}")
