@@ -20,6 +20,7 @@ APP_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.getenv("EITEL_CATALOG_CONFIG", "/app/config/connectors.yaml"))
 TIMEOUT_SECONDS = float(os.getenv("EITEL_CATALOG_TIMEOUT_SECONDS", "8"))
 CACHE_SECONDS = float(os.getenv("EITEL_CATALOG_CACHE_SECONDS", "0"))
+PUBLIC_BASE_URL = os.getenv("EITEL_CATALOG_PUBLIC_BASE_URL", "/catalog").strip().rstrip("/") or "/catalog"
 
 SAFE_ASSET_FIELDS = {
     "assetId",
@@ -182,11 +183,11 @@ def _sanitize_asset(raw: dict[str, Any], connector: dict[str, Any], access_form:
     if connector_id and policy_id:
         connector_path = urllib.parse.quote(connector_id, safe="")
         policy_path = urllib.parse.quote(policy_id, safe="")
-        safe["policyUrl"] = f"/catalog/policies/{connector_path}/{policy_path}"
-        safe["policyApiUrl"] = f"/catalog/api/policies/{connector_path}/{policy_path}"
+        safe["policyUrl"] = f"{PUBLIC_BASE_URL}/policies/{connector_path}/{policy_path}"
+        safe["policyApiUrl"] = f"{PUBLIC_BASE_URL}/api/policies/{connector_path}/{policy_path}"
         version = str(safe.get("policySha256") or "").strip().lower()
         if version:
-            safe["policyVersionUrl"] = f"/catalog/api/policies/{connector_path}/{policy_path}/versions/{version}"
+            safe["policyVersionUrl"] = f"{PUBLIC_BASE_URL}/api/policies/{connector_path}/{policy_path}/versions/{version}"
     return safe
 
 
@@ -378,7 +379,7 @@ def _policy_page_response(connector_id: str, policy_id: str) -> HTMLResponse:
     odrl_json = html.escape(json.dumps(data["odrl"], ensure_ascii=False, indent=2))
     connector_path = urllib.parse.quote(connector_id, safe="")
     policy_path = urllib.parse.quote(policy_id, safe="")
-    api_url = f"/catalog/api/policies/{connector_path}/{policy_path}"
+    api_url = f"{PUBLIC_BASE_URL}/api/policies/{connector_path}/{policy_path}"
     version_url = f"{api_url}/versions/{data['sha256']}"
     body = f"""<!doctype html>
 <html lang="es">
@@ -401,7 +402,7 @@ def _policy_page_response(connector_id: str, policy_id: str) -> HTMLResponse:
 <body><main><article>
   <p class="muted">Registro p\u00fablico de pol\u00edticas EITEL \u00b7 {provider}</p>
   <h1>{title}</h1>
-  <div class="actions"><a href="{api_url}">API actual</a><a href="{version_url}">Versi\u00f3n inmutable</a><a href="/catalog/">Volver al cat\u00e1logo</a></div>
+  <div class="actions"><a href="{api_url}">API actual</a><a href="{version_url}">Versi\u00f3n inmutable</a><a href="{PUBLIC_BASE_URL}/">Volver al cat\u00e1logo</a></div>
   <dl>
     <div><dt>Asset</dt><dd>{asset_id}</dd></div><div><dt>ContractDefinition</dt><dd>{contract_id}</dd></div>
     <div><dt>Actualizada</dt><dd>{updated_at}</dd></div><div><dt>SHA-256</dt><dd>{digest}</dd></div>
