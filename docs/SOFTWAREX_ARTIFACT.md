@@ -10,7 +10,7 @@ Core artifact:
 - management UI;
 - local-assets service;
 - download-sink service;
-- PostgreSQL persistence profile;
+- PostgreSQL service (provisioned, but not used by the current EDC runtime build, which keeps connector state in memory);
 - Nginx gateway profile;
 - Docker Compose reproduction stack.
 

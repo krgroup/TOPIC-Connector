@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.0.12 - 2026-12-15
+
+Documentation release for the SoftwareX submission. Application code, Compose files and scripts are identical to commit `41e100c`, which the SoftwareX evaluation used.
+
+### Changed
+
+- README and SoftwareX artifact notes no longer describe PostgreSQL as connector-state persistence; a new Runtime scope section documents the in-memory EDC stores and mock IAM of the current runtime build.
+- The reproducibility guide checks out `v1.0.12`; `CITATION.cff` is updated.
+
+### Included since v1.0.11
+
+- Public, versioned ODRL policy registry with absolute catalog URLs and policy pages routed through the catalog API.
+- Connector-specific local-assets tokens.
+- Asset visibility states (own, public, private, previously approved) and the redesigned participant interface.
+- Gaia-X credential display fixes and corrected Nginx routing.
+- Catalog Docker Compose service and TOPIC identity alignment.
+
 ## v1.0.11 - 2026-06-15
 
 CI isolation release.

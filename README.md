@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/krgroup/TOPIC-Connector/actions/workflows/ci.yml/badge.svg)](https://github.com/krgroup/TOPIC-Connector/actions/workflows/ci.yml)
 
-TOPIC Connector stands for **Territorial Open Platform for Institutional Collaboration Connector**. It is a municipal-oriented software artifact for deploying and operating Eclipse Dataspace Components (EDC)-based data connectors in territorial and public-sector data-sharing scenarios. The released toolkit packages a connector runtime, participant-facing management UI, local asset ingestion service, download-capture service, PostgreSQL persistence, and Nginx gateway profiles into reproducible deployment artifacts.
+TOPIC Connector stands for **Territorial Open Platform for Institutional Collaboration Connector**. It is a municipal-oriented software artifact for deploying and operating Eclipse Dataspace Components (EDC)-based data connectors in territorial and public-sector data-sharing scenarios. The released toolkit packages a connector runtime, participant-facing management UI, local asset ingestion service, download-capture service, and Nginx gateway profiles into reproducible deployment artifacts.
 
 The TOPIC name reflects the goal of supporting institutional collaboration around territorial data: municipalities, universities, and public-sector participants can use the same connector baseline to publish assets, configure access governance, inspect participant identity material, and capture transfers during controlled data-space experiments.
 
@@ -12,12 +12,12 @@ The repository was originally developed under the EITELConnector name. EITEL ref
 
 This repository contains the software artifact described in:
 
-> TOPIC Connector: Territorial Open Platform for Institutional Collaboration in EDC-Based Municipal Data Spaces
+> TOPIC Connector: Territorial Open Platform for Institutional Collaboration
 
 Recommended artifact version:
 
 - Repository: https://github.com/krgroup/TOPIC-Connector
-- Release: `v1.0.11`
+- Release: `v1.0.12` (code identical to the evaluated commit `41e100c`)
 - License: Apache-2.0
 - Support contact: Mario García Rodríguez, Universidad Carlos III de Madrid
 
@@ -31,8 +31,17 @@ The recommended reproduction path for reviewers is the local Docker Compose stac
 | Management UI | HTML / CSS / JavaScript, served by Nginx | Participant-facing interface for publication, catalog, contracts, transfers, and ArcGIS-oriented workflows |
 | local-assets | Python / FastAPI | Local file upload and controlled publication support |
 | download-sink | Python / FastAPI | Transfer/download capture and traceable record listing |
-| PostgreSQL | PostgreSQL | Runtime persistence for connector state |
+| PostgreSQL | PostgreSQL | Database container provisioned by the Compose files; not used by the current EDC runtime build (see Runtime scope) |
 | Gateway | Nginx | Stable public routing for UI, management, DSP, local-assets, and download-sink endpoints |
+
+## Runtime scope
+
+The EDC runtime is built by [deploy/Dockerfile](deploy/Dockerfile) from the EDC 0.16.0 DSP test-connector distribution, with its seed extension removed and the `iam-mock` extension added. It includes only EDC's base control-plane and data-plane bundles, so:
+
+- connector state (assets, policies, contract definitions, negotiations, agreements and transfers) is held in memory and is lost when the runtime container is recreated; the `EDC_JDBC_*` variables have no effect without EDC's SQL bundles;
+- participant identity between connectors is not cryptographically verified (mock IAM).
+
+The institutional profiles build the same runtime. The local-assets and download-sink services persist their own records as JSON files on Docker volumes.
 
 ## Repository Structure
 
